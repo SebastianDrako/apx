@@ -183,12 +183,8 @@ func findExported(internalName string, name string) map[string]map[string]string
 	return bins
 }
 
-func (s *SubSystem) Create() error {
-	dbox, err := NewDbox()
-	if err != nil {
-		return err
-	}
-
+// buildCreateLabels builds the container labels map for a SubSystem during creation.
+func buildCreateLabels(s *SubSystem) map[string]string {
 	labels := map[string]string{
 		"stack": strings.ReplaceAll(s.Stack.Name, " ", "\\ "),
 		"name":  strings.ReplaceAll(s.Name, " ", "\\ "),
@@ -209,6 +205,31 @@ func (s *SubSystem) Create() error {
 	if s.HasNvidiaIntegration {
 		labels["nvidia"] = "true"
 	}
+
+	return labels
+}
+
+// subsystemFromContainer reconstructs a SubSystem struct from a dboxContainer and its stack.
+func subsystemFromContainer(container *dboxContainer, stack *Stack, isRootFull bool) *SubSystem {
+	return &SubSystem{
+		InternalName: genInternalName(container.Labels["name"]),
+		Name:         container.Labels["name"],
+		Stack:        stack,
+		Status:       container.Status,
+		HasInit:      container.Labels["hasInit"] == "true",
+		IsManaged:    container.Labels["managed"] == "true",
+		IsRootfull:   isRootFull,
+		IsUnshared:   container.Labels["unshared"] == "true",
+	}
+}
+
+func (s *SubSystem) Create() error {
+	dbox, err := NewDbox()
+	if err != nil {
+		return err
+	}
+
+	labels := buildCreateLabels(s)
 
 	err = dbox.CreateContainer(
 		s.InternalName,
@@ -245,16 +266,7 @@ func LoadSubSystem(name string, isRootFull bool) (*SubSystem, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &SubSystem{
-		InternalName: internalName,
-		Name:         container.Labels["name"],
-		Stack:        stack,
-		Status:       container.Status,
-		HasInit:      container.Labels["hasInit"] == "true",
-		IsManaged:    container.Labels["managed"] == "true",
-		IsRootfull:   isRootFull,
-		IsUnshared:   container.Labels["unshared"] == "true",
-	}, nil
+	return subsystemFromContainer(container, stack, isRootFull), nil
 }
 
 func ListSubSystems(includeManaged bool, includeRootFull bool) ([]*SubSystem, error) {
@@ -287,16 +299,10 @@ func ListSubSystems(includeManaged bool, includeRootFull bool) ([]*SubSystem, er
 			continue
 		}
 
-		internalName := genInternalName(container.Labels["name"])
-		subsystem := &SubSystem{
-			InternalName:     internalName,
-			Name:             container.Labels["name"],
-			Stack:            stack,
-			Status:           container.Status,
-			ExportedPrograms: findExported(internalName, container.Labels["name"]),
-		}
+		s := subsystemFromContainer(&container, stack, false)
+		s.ExportedPrograms = findExported(s.InternalName, s.Name)
 
-		subsystems = append(subsystems, subsystem)
+		subsystems = append(subsystems, s)
 	}
 
 	return subsystems, nil
